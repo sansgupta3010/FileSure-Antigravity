@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Company Story · FileSure</title>
+  <meta name="description" content="Turn raw Indian company filings into a clear, audited, year-by-year story — built for CAs, lawyers, and business owners."/>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="./styles.css"/>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#overview" class="brand">
+        <span class="brand-mark" aria-hidden="true">F</span>
+        <span>FileSure</span>
+        <span class="brand-sub">Company Story</span>
+      </a>
+
+      <nav class="topnav" aria-label="Page sections">
+        <a href="#overview">Overview</a>
+        <a href="#financials">Financials</a>
+        <a href="#audit">Data Audit</a>
+        <a href="#matrix">Compliance</a>
+        <a href="#timeline">Timeline</a>
+      </nav>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-ghost btn-sm btn-print-hide" id="btn-print" title="Print or save PDF dossier">Print PDF</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-open-loader">Load JSON</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="app-root">
+    <section class="state-card">
+      <p class="state-desc">Loading company filings…</p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>Indian financial year convention (1 Apr – 31 Mar) · Runs 100% locally in your browser; uploaded JSON is never sent to any server.</span>
+      <span><a href="./tests/test_runner.html">Run test suite</a> · Built for the FileSure take-home project</span>
+    </div>
+  </footer>
+
+  <!-- Load / Inspect / Edge-case Tester Modal -->
+  <div class="modal-backdrop" id="data-modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="modal-title">Inspect or load filings JSON</h2>
+        <button type="button" class="icon-close" id="modal-close" aria-label="Close modal">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="preset-row">
+          <span class="preset-label">Presets:</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-preset="default">Tarangini (Default)</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-preset="empty">Empty</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-preset="malformed">Malformed JSON</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-preset="dirty">Dirty &amp; XSS test</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-preset="stress">500+ filings (30 yrs)</button>
+        </div>
+
+        <div class="drop-zone" id="drop-zone">
+          Drag &amp; drop a <code>.json</code> file here, or <label for="file-input">browse from your computer</label>.
+          <input type="file" id="file-input" accept=".json,application/json" hidden/>
+        </div>
+
+        <textarea id="json-input" class="json-textarea" spellcheck="false" aria-label="Filings JSON input" placeholder='{ "company": "Example Pvt Ltd", "filings": [] }'></textarea>
+        <p class="modal-hint">Supports <code>{ "company", "filings": [...] }</code> or a bare JSON array. All parsing and anomaly checks happen client-side with zero external calls.</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-export-normalized">Export normalized JSON</button>
+        <div class="modal-foot-right">
+          <button type="button" class="btn btn-secondary btn-sm" id="modal-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-apply-json">Analyze filings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

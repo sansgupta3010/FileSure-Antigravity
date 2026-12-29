@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Test Suite · FileSure Company Story</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 820px; margin: 32px auto; padding: 0 20px; color: #0f172a; background: #f6f7f9; }
+    h1 { font-size: 22px; margin-bottom: 6px; }
+    .summary { padding: 12px 16px; border-radius: 10px; font-weight: 600; margin: 16px 0; }
+    .pass-bg { background: #ecfdf5; color: #0f766e; border: 1px solid #a7f3d0; }
+    .fail-bg { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+    ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+    li { background: #fff; border: 1px solid #e3e7ee; border-radius: 8px; padding: 10px 14px; font-size: 14px; display: flex; justify-content: space-between; gap: 12px; }
+    .ok { color: #0f766e; font-weight: 700; }
+    .fail { color: #b91c1c; font-weight: 700; }
+    a { color: #0b4f6c; text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <a href="../index.html">← Back to Company Story</a>
+  <h1>Pipeline Automated Test Suite</h1>
+  <p style="color:#64748b;font-size:14px;">Verifies date parsing, unit normalization, duplicate removal, revised-filing selection, missing FY detection, suspect unit detection, loan chronology conflict, and empty/malformed/XSS/500+ edge cases.</p>
+  <div id="summary" class="summary">Running tests…</div>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import { parseFilingDate, normalizeFY, isoDateToIndianFY, parseFilingsInput } from '../src/parser.js';
+    import { analyzeFilings, buildViewModel } from '../src/analyzer.js';
+    import { SAMPLE_EMPTY, SAMPLE_MALFORMED, SAMPLE_DIRTY, generateStressTestJSON } from '../src/samples.js';
+
+    const results = [];
+    function test(name, fn) {
+      try {
+        fn();
+        results.push({ name, ok: true });
+      } catch (err) {
+        results.push({ name, ok: false, err: err.message });
+      }
+    }
+    function assert(cond, msg) {
+      if (!cond) throw new Error(msg || 'Assertion failed');
+    }
+
+    // Unit tests for parser helpers
+    test('Parses ISO and DD/MM/YYYY dates identically', () => {
+      assert(parseFilingDate('2019-10-29').iso === '2019-10-29', 'ISO failed');
+      assert(parseFilingDate('29/10/2019').iso === '2019-10-29', 'DMY slash failed');
+      assert(parseFilingDate('29/10/2019').format === 'dmy_slash', 'DMY format tag failed');
+    });
+
+    test('Rejects impossible calendar dates (31/02/2020)', () => {
+      assert(!parseFilingDate('31/02/2020').valid, 'Should reject Feb 31');
+      assert(!parseFilingDate('2023-13-01').valid, 'Should reject month 13');
+    });
+
+    test('Maps dates to Indian Financial Year (Apr–Mar)', () => {
+      assert(isoDateToIndianFY('2020-03-31') === '2019-20', 'Mar 31 should be prior FY');
+      assert(isoDateToIndianFY('2020-04-01') === '2020-21', 'Apr 1 should start new FY');
+      assert(normalizeFY('FY 2021-2022') === '2021-22', 'normalizeFY failed');
+    });
+
+    // Edge cases
+    test('Handles completely empty string input gracefully', () => {
+      const p = parseFilingsInput('   ');
+      assert(p.status === 'empty', 'Expected empty status');
+    });
+
+    test('Handles zero-filings object gracefully', () => {
+      const p = parseFilingsInput(SAMPLE_EMPTY);
+      assert(p.status === 'empty' && p.company === 'Shunya Ventures Private Limited', 'Empty object failed');
+    });
+
+    test('Handles malformed JSON syntax without throwing', () => {
+      const p = parseFilingsInput(SAMPLE_MALFORMED);
+      assert(p.status === 'error' && p.parseError.includes('JSON syntax'), 'Expected syntax error message');
+    });
+
+    test('Handles non-array filings field', () => {
+      const p = parseFilingsInput('{"company":"X","filings":"bad"}');
+      assert(p.status === 'error', 'Expected error for string filings');
+    });
+
+    test('Isolates corrupt rows, unknown units, bad dates, and keeps valid rows', () => {
+      const p = parseFilingsInput(SAMPLE_DIRTY);
+      assert(p.status === 'ok', 'Should still parse valid rows');
+      assert(p.rejectedRecords.length === 2, `Expected 2 rejected rows, got ${p.rejectedRecords.length}`);
+      const a = analyzeFilings(p);
+      assert(a.findings.some((f) => f.id === 'rejected-rows'), 'Should report rejected rows');
+      assert(a.findings.some((f) => f.id === 'row-warnings'), 'Should report field warnings');
+    });
+
+    test('Handles 500+ filing stress test across 30 years under 250ms', () => {
+      const t0 = performance.now();
+      const raw = generateStressTestJSON();
+      const p = parseFilingsInput(raw);
+      const a = analyzeFilings(p);
+      const vm = buildViewModel(a, 'crores', 'adjusted');
+      const dt = performance.now() - t0;
+      assert(p.status === 'ok' && a.totalRawCount > 500, `Expected >500 filings, got ${a.totalRawCount}`);
+      assert(a.missingAccountsFYs.includes('2008-09') && a.missingAccountsFYs.includes('2019-20'), 'Missing FYs not detected in stress test');
+      assert(vm.series.length === 30, `Expected 30 FY slots, got ${vm.series.length}`);
+      assert(dt < 250, `Too slow: ${dt.toFixed(1)}ms`);
+    });
+
+    // Real Tarangini dataset integration tests
+    const res = await fetch('../data/filings.json');
+    const taranginiText = await res.text();
+    const tp = parseFilingsInput(taranginiText);
+    const ta = analyzeFilings(tp);
+
+    test('Tarangini: 19 raw filings → 18 unique (1 S1081 duplicate removed)', () => {
+      assert(ta.totalRawCount === 19, `Raw=${ta.totalRawCount}`);
+      assert(ta.uniqueCount === 18, `Unique=${ta.uniqueCount}`);
+      assert(ta.duplicatesRemoved === 1, `Dups=${ta.duplicatesRemoved}`);
+    });
+
+    test('Tarangini: FY 2021-22 selects revised S1171 (412.9 L / 29.8 L) over S1166', () => {
+      const fy22 = ta.baseFinancials.find((f) => f.fy === '2021-22');
+      assert(fy22.account.id === 'S1171', `Expected S1171, got ${fy22.account.id}`);
+      assert(fy22.account.revenueInr === 41290000, 'Wrong revised rev');
+      assert(fy22.account.profitInr === 2980000, 'Wrong revised profit');
+    });
+
+    test('Tarangini: Detects missing FY 2020-21 accounts & breaks trend', () => {
+      assert(ta.missingAccountsFYs.length === 1 && ta.missingAccountsFYs[0] === '2020-21', 'Missing FY 2020-21 not detected');
+    });
+
+    test('Tarangini: Detects S1239 suspect 100× unit mismatch (lakhs vs crores)', () => {
+      const fy24 = ta.baseFinancials.find((f) => f.fy === '2023-24');
+      assert(fy24.hasSuspectUnit, 'S1239 not flagged');
+      assert(fy24.account.suspectUnit.suggestedUnit === 'crores', 'Wrong suggested unit');
+      assert(fy24.account.suspectUnit.revInrAdjusted === 89100000, 'Wrong adjusted revenue');
+    });
+
+    test('Tarangini: Flags S1190 loan repaid BEFORE S1102 loan registered (204 days)', () => {
+      const loan = ta.loanPairs[0];
+      assert(loan.conflict && loan.diffDays === -204, `Expected -204 days, got ${loan.diffDays}`);
+      assert(loan.seqClue && loan.seqClue.includes('S1171') && loan.seqClue.includes('S1204'), 'Missing ID sequence clue');
+    });
+
+    test('Tarangini: Toggle suspectUnitMode updates cumulative profit transparently', () => {
+      const vmAdj = buildViewModel(ta, 'lakhs', 'adjusted');
+      const vmRaw = buildViewModel(ta, 'lakhs', 'as_filed');
+      const vmExc = buildViewModel(ta, 'lakhs', 'exclude');
+      assert(Math.round(vmAdj.cumulativeProfitInr / 100000 * 10) / 10 === 259.7, `Adjusted cum prof=${vmAdj.cumulativeProfitInr}`);
+      assert(Math.round(vmRaw.cumulativeProfitInr / 100000 * 100) / 100 === 183.47, `Raw cum prof=${vmRaw.cumulativeProfitInr}`);
+      assert(vmExc.series.find((s) => s.fy === '2023-24').status === 'excluded', 'Exclude mode failed');
+    });
+
+    test('Tarangini: Calculates 42.0% revenue CAGR (FY17-18 → FY24-25, excl. partial first yr)', () => {
+      const vm = buildViewModel(ta, 'crores', 'adjusted');
+      assert(Math.abs(vm.cagrPct - 42.0) < 0.15, `Unexpected CAGR: ${vm.cagrPct}`);
+    });
+
+    test('Tarangini: Detects 6 missing annual returns (3/9 filed)', () => {
+      assert(ta.missingAnnualReturnFYs.length === 6, `Expected 6 missing returns, got ${ta.missingAnnualReturnFYs.length}`);
+    });
+
+    // Render
+    const passed = results.filter((r) => r.ok).length;
+    const sum = document.getElementById('summary');
+    sum.textContent = `${passed} / ${results.length} tests passed`;
+    sum.className = `summary ${passed === results.length ? 'pass-bg' : 'fail-bg'}`;
+
+    document.getElementById('results').innerHTML = results
+      .map(
+        (r) =>
+          `<li><span>${r.name}${r.err ? `<br/><small style="color:#b91c1c">${r.err}</small>` : ''}</span><span class="${r.ok ? 'ok' : 'fail'}">${r.ok ? 'PASS' : 'FAIL'}</span></li>`
+      )
+      .join('');
+  </script>
+</body>
+</html>
